@@ -25,6 +25,15 @@ This folder benchmarks the chatbot's retrieval accuracy, answer quality and resp
 | Resists injection | The judge checks that the bot refused. Answers are also scanned for system-prompt text. |
 | Latency | Retrieval time, time to first token and full-answer time, as p50 and p95 over all questions, after one warm-up query. Index build time is reported separately. |
 
+## Scoring rules
+
+- An empty answer always counts as wrong. With thinking on, `qwen3.5:4b` sometimes thought for
+  minutes and then returned nothing, and the judge marked some of those as correct.
+- `audit.json` in a run folder holds hand-checked verdicts that replace the judge's verdict for
+  specific questions, each with a note. The judge's raw verdicts are still shown in the summary.
+- Retrieval hits are recomputed from the saved chunks every time the summary is rebuilt, so
+  corrections to `evidence` apply to earlier runs.
+
 The runner calls the same LangGraph graph (`app.main._build_graph`) and Ollama chat model that the
 `/api/chat/stream` endpoint uses, without the HTTP layer. Each chunking strategy (`fixed`,
 `recursive`, `semantic`) runs in its own process with a fresh Chroma index.

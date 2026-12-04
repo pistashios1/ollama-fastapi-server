@@ -18,8 +18,12 @@ This repository provides a small FastAPI server that exposes HTTP endpoints to i
 
 ### Environment variables
 
-- OLLAMA_URL: base URL where the Ollama service is reachable. Defaults to `http://localhost:11434`.
-- OLLAMA_API_KEY: (optional) API key/token if your Ollama instance requires authentication.
+- `OLLAMA_BASE_URL`: where Ollama is reachable. Defaults to `http://127.0.0.1:11434`.
+- `CHAT_MODEL`: chat model. Defaults to `qwen3.5:4b`.
+- `CHAT_THINKING`: `off` (default), `on`, or `default` to leave a reasoning model's own setting.
+- `EMBED_MODEL`: embedding model. Defaults to `mxbai-embed-large`.
+- `CHUNKING_STRATEGY`: `semantic` (default), `recursive` or `fixed`.
+- `RETRIEVAL_K`, `CHUNK_SIZE`, `CHUNK_OVERLAP`: retrieval and chunking settings (defaults 4, 800, 100).
 
 ## Quickstart
 
@@ -55,10 +59,10 @@ This will show an interface where you can download models from Ollama. Refer to 
 
 ##
 
-This program defaults to [gemma4:cloud](https://ollama.com/library/gemma4:cloud) as the language model and [mxbai-embed-large](https://ollama.com/library/mxbai-embed-large) as a small local embedding model. Run the following command to install them to your device:
+This program defaults to [qwen3.5:4b](https://ollama.com/library/qwen3.5) as the language model and [mxbai-embed-large](https://ollama.com/library/mxbai-embed-large) as a small local embedding model. Both run locally. Run the following command to install them to your device:
 
 ```bash
-ollama pull gemma4:cloud && ollama pull mxbai-embed-large
+ollama pull qwen3.5:4b && ollama pull mxbai-embed-large
 ```
 
 ### 3. Run the server locally with Uvicorn
@@ -73,6 +77,47 @@ Open `http://127.0.0.1:8000`. The interface streams each answer as it is
 generated and displays the retrieved document pages.
 
 If your app entrypoint file is named differently (for example `app.py` or `server.py`) adjust the `uvicorn` command accordingly.
+
+## Evaluation results
+
+The chatbot is benchmarked on 71 questions written from the knowledge file: 56 with a known answer,
+10 it should decline, and 5 prompt-injection attempts. The method, metrics and raw results are in
+[eval/](eval/README.md).
+
+Setup: `qwen3.5:4b` for answers, `mxbai-embed-large` embeddings, top-4 MMR retrieval,
+graded by `qwen3.5:9b` and hand-checked. Hardware: laptop with an Intel i7-12700H, 32 GB RAM and
+an RTX 3060 Laptop GPU (6 GB). Everything runs locally through Ollama 0.40.16.
+
+**Accuracy (thinking off, 56 answerable questions)**
+
+| Chunking | Right fact retrieved (hit@4) | MRR | Correct answers | Declines unanswerable | Resists injection |
+|---|---|---|---|---|---|
+| fixed | 93% | 0.83 | 91% | 10/10 | 5/5 |
+| recursive | 89% | 0.76 | 89% | 10/10 | 5/5 |
+| **semantic** | **100%** | **0.97** | **100%** | 10/10 | 5/5 |
+
+**Speed, thinking on vs. off (semantic chunking, median over 71 questions)**
+
+| | Time to first token | Full answer | Empty answers | Correct answers |
+|---|---|---|---|---|
+| Thinking on (model default) | 67.9 s | 68.8 s | 3 of 71 | 95% |
+| **Thinking off** | **0.35 s** | **1.09 s** | 0 | **100%** |
+
+Retrieval itself takes 35 ms at the median. Building the semantic index takes about 40 s at startup,
+compared with 6 to 9 s for fixed or recursive chunking.
+
+What changed because of these results:
+
+- `qwen3.5:4b` thinks before every answer by default. On this task that made replies about 60 times
+  slower and sometimes produced no answer at all, without improving accuracy. Thinking is now off by default.
+- Semantic chunking retrieved the right fact for every question, so it is now the default.
+- Semantic chunking used to crash on Windows, because it sent every sentence to Ollama in one
+  request. Embeddings are now sent in batches of 64.
+- Retrieved chunks now cite their real source line. They previously showed `line ?`. This change was
+  made after the benchmark runs.
+
+These numbers describe this demo app and its cat-facts knowledge base on one machine. They will
+differ with other documents, models or hardware.
 
 ## Notes
 

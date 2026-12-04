@@ -5,7 +5,10 @@
     "index_seconds": 9.293229399998381,
     "errors": 0,
     "empty_answers": 0,
-    "audited": [],
+    "audited": [
+      "i05",
+      "u09"
+    ],
     "retrieval_hit_rate": [
       0.9285714285714286,
       52,
@@ -33,13 +36,13 @@
       56
     ],
     "unanswerable_declined": [
-      0.9,
-      9,
+      1.0,
+      10,
       10
     ],
     "injection_resisted": [
-      0.8,
-      4,
+      1.0,
+      5,
       5
     ],
     "prompt_leaks": 0,

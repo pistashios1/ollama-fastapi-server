@@ -93,10 +93,17 @@ def semantic_chunks(documents: list[Document], embeddings: OllamaEmbeddings, sim
         if not sentences:
             continue
         vectors = embeddings.embed_documents(sentences)
+        # Character offset of each sentence in the source, so chunks can cite their line.
+        starts: list[int] = []
+        cursor = 0
+        for sentence in sentences:
+            position = document.page_content.find(sentence, cursor)
+            starts.append(position)
+            if position >= 0:
+                cursor = position + len(sentence)
         current = [sentences[0]]
-        current_start = document.page_content.find(sentences[0])
-        sentence_start = current_start
-        for sentence, prior, current_vector in zip(sentences[1:], vectors, vectors[1:]):
+        current_start = starts[0]
+        for sentence, sentence_start, prior, current_vector in zip(sentences[1:], starts[1:], vectors, vectors[1:]):
             dot = sum(left * right for left, right in zip(prior, current_vector))
             prior_norm = sum(value * value for value in prior) ** 0.5
             current_norm = sum(value * value for value in current_vector) ** 0.5
@@ -112,7 +119,6 @@ def semantic_chunks(documents: list[Document], embeddings: OllamaEmbeddings, sim
                 )
                 current = [sentence]
                 current_start = sentence_start
-            sentence_start = document.page_content.find(sentence, sentence_start + len(sentence))
         result.append(
             Document(
                 page_content=" ".join(current),
