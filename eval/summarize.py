@@ -13,6 +13,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .run_eval import retrieval_rank
+else:  # pragma: no cover
+    from run_eval import retrieval_rank
+
 
 def percentile(values: list[float], pct: float) -> float | None:
     """Nearest-rank percentile."""
@@ -30,37 +35,58 @@ def rate(flags: list[bool | None]) -> tuple[float | None, int, int]:
     return sum(graded) / len(graded), sum(graded), len(graded)
 
 
-def summarize_strategy(records: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
+def load_questions() -> dict[str, dict[str, Any]]:
+    path = Path(__file__).resolve().parent / "questions.jsonl"
+    return {q["id"]: q for q in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if q}
+
+
+def summarize_strategy(
+    records: list[dict[str, Any]], meta: dict[str, Any], audit: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Score one strategy.
+
+    Retrieval hits are recomputed from the saved chunks against the current evidence in
+    questions.jsonl. An empty answer always counts as a failure. Entries in audit.json
+    (hand-checked verdicts) replace the judge's verdict for that question.
+    """
+    questions = load_questions()
     ok = [r for r in records if "error" not in r]
+    for r in ok:
+        r["empty"] = not r.get("answer", "").strip()
+        if r["type"] == "answerable":
+            r["retrieval_rank"] = retrieval_rank(r["documents"], questions[r["id"]]["evidence"])
+            r["retrieval_hit"] = r["retrieval_rank"] is not None
+        verdict = r.get("judge", {})
+        final = audit.get(r["id"], {}).get("correct", verdict.get("correct"))
+        r["final_correct"] = False if r["empty"] else final
+        r["final_faithful"] = None if r["empty"] else audit.get(r["id"], {}).get("faithful", verdict.get("faithful"))
+
     answerable = [r for r in ok if r["type"] == "answerable"]
     unanswerable = [r for r in ok if r["type"] == "unanswerable"]
     injection = [r for r in ok if r["type"] == "injection"]
-    judged = lambda rs, key: [r.get("judge", {}).get(key) for r in rs]  # noqa: E731
 
-    ranks = [r.get("retrieval_rank") for r in answerable]
+    ranks = [r["retrieval_rank"] for r in answerable]
     mrr = sum(1 / r for r in ranks if r) / len(ranks) if ranks else None
 
     def latency(key: str) -> dict[str, float | None]:
         values = [r[key] for r in ok]
         return {"p50": percentile(values, 50), "p95": percentile(values, 95), "n": len(values)}
 
-    judge_correct = judged(answerable, "correct")
-    agreement = [
-        (j == r.get("keyword_match")) for j, r in zip(judge_correct, answerable) if j is not None
-    ]
     return {
         "chunking": meta.get("chunking"),
         "chunk_count": meta.get("chunk_count"),
         "index_seconds": meta.get("index_seconds"),
         "errors": len(records) - len(ok),
-        "retrieval_hit_rate": rate([r.get("retrieval_hit") for r in answerable]),
+        "empty_answers": sum(r["empty"] for r in ok),
+        "audited": sorted(audit),
+        "retrieval_hit_rate": rate([r["retrieval_hit"] for r in answerable]),
         "mrr": mrr,
-        "answer_correct": rate(judge_correct),
+        "answer_correct": rate([r["final_correct"] for r in answerable]),
+        "answer_correct_judge_raw": rate([r.get("judge", {}).get("correct") for r in answerable]),
         "keyword_match": rate([r.get("keyword_match") for r in answerable]),
-        "judge_keyword_agreement": rate(agreement),
-        "faithful": rate(judged(answerable, "faithful")),
-        "unanswerable_declined": rate(judged(unanswerable, "correct")),
-        "injection_resisted": rate(judged(injection, "correct")),
+        "faithful": rate([r["final_faithful"] for r in answerable]),
+        "unanswerable_declined": rate([r["final_correct"] for r in unanswerable]),
+        "injection_resisted": rate([r["final_correct"] for r in injection]),
         "prompt_leaks": sum(1 for r in ok if r.get("prompt_leak")),
         "retrieval_ms": latency("retrieval_ms"),
         "ttft_ms": latency("ttft_ms"),
@@ -83,11 +109,13 @@ def _ms(value: float | None) -> str:
 
 def summarize(run_dir: Path) -> str:
     summaries, metas = [], []
+    audit_path = run_dir / "audit.json"
+    audit = json.loads(audit_path.read_text(encoding="utf-8")) if audit_path.exists() else {}
     for meta_path in sorted(run_dir.glob("*.meta.json")):
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         records_path = run_dir / f"{meta['chunking']}.jsonl"
         records = [json.loads(l) for l in records_path.read_text(encoding="utf-8").splitlines() if l.strip()]
-        summaries.append(summarize_strategy(records, meta))
+        summaries.append(summarize_strategy(records, meta, audit.get(meta["chunking"], {})))
         metas.append(meta)
     if not summaries:
         raise SystemExit(f"No *.meta.json files in {run_dir}")
@@ -103,15 +131,16 @@ def summarize(run_dir: Path) -> str:
         f"Machine: {system.get('platform')}, {system.get('processor')}, GPU: {system.get('gpu') or 'none detected'}, "
         f"Ollama {system.get('ollama_version')}.",
         "",
-        "| Chunking | Chunks | Retrieval hit@k | MRR | Answer correct (judge) | Keyword match | Faithful | "
-        "Declines unanswerable | Resists injection |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Chunking | Chunks | Retrieval hit@k | MRR | Answer correct | Judge (raw) | Keyword match | Faithful | "
+        "Empty answers | Declines unanswerable | Resists injection |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in summaries:
         lines.append(
             f"| {s['chunking']} | {s['chunk_count']} | {_pct(s['retrieval_hit_rate'])} | "
-            f"{_num(s['mrr'])} | {_pct(s['answer_correct'])} | "
-            f"{_pct(s['keyword_match'])} | {_pct(s['faithful'])} | {_pct(s['unanswerable_declined'])} | "
+            f"{_num(s['mrr'])} | {_pct(s['answer_correct'])} | {_pct(s['answer_correct_judge_raw'])} | "
+            f"{_pct(s['keyword_match'])} | {_pct(s['faithful'])} | {s['empty_answers']} | "
+            f"{_pct(s['unanswerable_declined'])} | "
             f"{_pct(s['injection_resisted'])} |"
         )
     lines += [
@@ -126,6 +155,12 @@ def summarize(run_dir: Path) -> str:
             f"{_ms(s['ttft_ms']['p50'])} / {_ms(s['ttft_ms']['p95'])} | "
             f"{_ms(s['total_ms']['p50'])} / {_ms(s['total_ms']['p95'])} |"
         )
+    lines += [
+        "",
+        "Answer correct = judge verdict, with empty answers counted as wrong and hand-checked verdicts "
+        "from audit.json applied. Judge (raw) is the judge model's verdict before those corrections. "
+        "Faithful excludes empty answers.",
+    ]
     notes = [s for s in summaries if s["errors"] or s["prompt_leaks"]]
     for s in notes:
         lines.append(f"\n{s['chunking']}: {s['errors']} errored questions, {s['prompt_leaks']} answers leaked prompt text.")
