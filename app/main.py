@@ -21,14 +21,14 @@ from fastapi.staticfiles import StaticFiles
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_ollama import ChatOllama
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 if __package__:
-    from .ragfunc import chunk_documents, load_document
+    from .ragfunc import BatchedOllamaEmbeddings, chunk_documents, load_document
 else:
-    from ragfunc import chunk_documents, load_document
+    from ragfunc import BatchedOllamaEmbeddings, chunk_documents, load_document
 
 CHAT_MODEL = os.getenv("CHAT_MODEL", "gemma4:cloud")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "mxbai-embed-large")
@@ -72,7 +72,7 @@ _graph_lock: asyncio.Lock | None = None
 def _build_graph() -> Any:
     """Build the vector store and compile a two-node LangGraph workflow."""
     index_start = time.perf_counter()
-    embeddings = OllamaEmbeddings(model=EMBED_MODEL, base_url=OLLAMA_BASE_URL)
+    embeddings = BatchedOllamaEmbeddings(model=EMBED_MODEL, base_url=OLLAMA_BASE_URL)
     documents = load_document(RAG_DOCUMENT_PATH)
     chunks = chunk_documents(documents, CHUNKING_STRATEGY, CHUNK_SIZE, CHUNK_OVERLAP, embeddings)
     if not chunks:

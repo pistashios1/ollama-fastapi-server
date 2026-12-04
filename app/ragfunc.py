@@ -13,6 +13,23 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 ChunkingStrategy = Literal["fixed", "recursive", "semantic"]
 
 
+class BatchedOllamaEmbeddings(OllamaEmbeddings):
+    """OllamaEmbeddings that sends documents in batches.
+
+    One request with every text can overwhelm a local Ollama embedding runner (seen on Windows
+    with ~1,400 sentences during semantic chunking). Results are identical to a single call.
+    """
+
+    batch_size: int = 64
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [
+            vector
+            for start in range(0, len(texts), self.batch_size)
+            for vector in super().embed_documents(texts[start : start + self.batch_size])
+        ]
+
+
 def load_document(path: str | Path) -> list[Document]:
     """Load a UTF-8 text file or every text-bearing page of a PDF."""
     source = Path(path)
