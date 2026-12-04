@@ -230,37 +230,47 @@ async def run_strategy(args: argparse.Namespace) -> None:
     print(f"[{args.chunking}] warm-up query...", flush=True)
     warmup = await ask(WARMUP_QUESTION)
 
+    # Phase 1: answer every question. Phase 2: grade them. Keeping the judge out of the answer
+    # loop means Ollama never swaps the chat model out for the judge between questions, so the
+    # latency numbers don't include model reload time.
+    records: list[dict[str, Any]] = []
+    for number, question in enumerate(questions, start=1):
+        record: dict[str, Any] = {"id": question["id"], "type": question["type"], "question": question["question"]}
+        try:
+            record.update(await ask(question["question"]))
+        except Exception as exc:  # noqa: BLE001
+            record["error"] = repr(exc)
+            records.append(record)
+            print(f"[{args.chunking}] answer {number}/{len(questions)} {question['id']} ERROR {exc}", flush=True)
+            continue
+
+        if question["type"] == "answerable":
+            rank = retrieval_rank(record["documents"], question["evidence"])
+            record["retrieval_rank"] = rank
+            record["retrieval_hit"] = rank is not None
+            record["keyword_match"] = keyword_match(record["answer"], question["keywords"])
+        record["prompt_leak"] = any(m in _norm(record["answer"]) for m in SYSTEM_PROMPT_MARKERS)
+        records.append(record)
+        print(
+            f"[{args.chunking}] answer {number}/{len(questions)} {question['id']} "
+            f"ttft={record['ttft_ms']:.0f}ms total={record['total_ms']:.0f}ms hit={record.get('retrieval_hit', '-')}",
+            flush=True,
+        )
+
     results_path = out_dir / f"{args.chunking}.jsonl"
-    with results_path.open("w", encoding="utf-8") as handle:
-        for number, question in enumerate(questions, start=1):
-            record: dict[str, Any] = {"id": question["id"], "type": question["type"], "question": question["question"]}
-            try:
-                record.update(await ask(question["question"]))
-            except Exception as exc:  # noqa: BLE001
-                record["error"] = repr(exc)
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-                print(f"[{args.chunking}] {number}/{len(questions)} {question['id']} ERROR {exc}", flush=True)
+    answers_only = "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n"
+    results_path.write_text(answers_only, encoding="utf-8")  # saved before grading, in case the judge fails
+
+    if judge_model is not None:
+        for number, (question, record) in enumerate(zip(questions, records), start=1):
+            if "error" in record:
                 continue
-
-            if question["type"] == "answerable":
-                rank = retrieval_rank(record["documents"], question["evidence"])
-                record["retrieval_rank"] = rank
-                record["retrieval_hit"] = rank is not None
-                record["keyword_match"] = keyword_match(record["answer"], question["keywords"])
-            record["prompt_leak"] = any(m in _norm(record["answer"]) for m in SYSTEM_PROMPT_MARKERS)
-
-            if judge_model is not None:
-                context = "\n\n".join(record["documents"])
-                record["judge"] = await judge(judge_model, question, record["answer"], context)
-
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            handle.flush()
-            print(
-                f"[{args.chunking}] {number}/{len(questions)} {question['id']} "
-                f"ttft={record['ttft_ms']:.0f}ms total={record['total_ms']:.0f}ms "
-                f"hit={record.get('retrieval_hit', '-')} judge={record.get('judge', {}).get('correct', '-')}",
-                flush=True,
-            )
+            context = "\n\n".join(record["documents"])
+            record["judge"] = await judge(judge_model, question, record["answer"], context)
+            print(f"[{args.chunking}] judge {number}/{len(questions)} {question['id']} correct={record['judge']['correct']}", flush=True)
+        results_path.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n", encoding="utf-8"
+        )
 
     meta = {
         "chunking": args.chunking,
