@@ -199,7 +199,10 @@ async def run_strategy(args: argparse.Namespace) -> None:
 
     chat = ChatOllama(model=main.CHAT_MODEL, base_url=main.OLLAMA_BASE_URL)
     judge_model = None if args.skip_judge else ChatOllama(
-        model=judge_name, base_url=main.OLLAMA_BASE_URL, temperature=0, format="json"
+        model=judge_name, base_url=main.OLLAMA_BASE_URL, temperature=0, format="json",
+        # Reasoning models think before answering by default. The grading task is simple, so the
+        # judge skips that step unless --judge-think is passed. The chat model is left as the app runs it.
+        reasoning=True if args.judge_think else False,
     )
 
     async def ask(text: str) -> dict[str, Any]:
@@ -264,6 +267,7 @@ async def run_strategy(args: argparse.Namespace) -> None:
         "chat_model": main.CHAT_MODEL,
         "embed_model": main.EMBED_MODEL,
         "judge_model": None if args.skip_judge else judge_name,
+        "judge_think": bool(args.judge_think),
         "ollama_base_url": main.OLLAMA_BASE_URL,
         "chunk_size": main.CHUNK_SIZE,
         "chunk_overlap": main.CHUNK_OVERLAP,
@@ -286,6 +290,7 @@ def main() -> None:
     parser.add_argument("--out-dir", default=None, help="defaults to eval/results/<timestamp>")
     parser.add_argument("--judge-model", default=os.getenv("JUDGE_MODEL"), help="defaults to CHAT_MODEL")
     parser.add_argument("--skip-judge", action="store_true")
+    parser.add_argument("--judge-think", action="store_true", help="let a reasoning judge model think first (slower)")
     parser.add_argument("--limit", type=int, default=None, help="only run the first N questions")
     args = parser.parse_args()
 
@@ -304,6 +309,8 @@ def main() -> None:
             command += ["--judge-model", args.judge_model]
         if args.skip_judge:
             command.append("--skip-judge")
+        if args.judge_think:
+            command.append("--judge-think")
         if args.limit:
             command += ["--limit", str(args.limit)]
         subprocess.run(command, cwd=REPO_ROOT, check=True)
