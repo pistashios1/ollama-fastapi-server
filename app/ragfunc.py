@@ -13,6 +13,23 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 ChunkingStrategy = Literal["fixed", "recursive", "semantic"]
 
 
+class BatchedOllamaEmbeddings(OllamaEmbeddings):
+    """OllamaEmbeddings that sends documents in batches.
+
+    One request with every text can overwhelm a local Ollama embedding runner (seen on Windows
+    with ~1,400 sentences during semantic chunking). Results are identical to a single call.
+    """
+
+    batch_size: int = 64
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [
+            vector
+            for start in range(0, len(texts), self.batch_size)
+            for vector in super().embed_documents(texts[start : start + self.batch_size])
+        ]
+
+
 def load_document(path: str | Path) -> list[Document]:
     """Load a UTF-8 text file or every text-bearing page of a PDF."""
     source = Path(path)
@@ -76,10 +93,17 @@ def semantic_chunks(documents: list[Document], embeddings: OllamaEmbeddings, sim
         if not sentences:
             continue
         vectors = embeddings.embed_documents(sentences)
+        # Character offset of each sentence in the source, so chunks can cite their line.
+        starts: list[int] = []
+        cursor = 0
+        for sentence in sentences:
+            position = document.page_content.find(sentence, cursor)
+            starts.append(position)
+            if position >= 0:
+                cursor = position + len(sentence)
         current = [sentences[0]]
-        current_start = document.page_content.find(sentences[0])
-        sentence_start = current_start
-        for sentence, prior, current_vector in zip(sentences[1:], vectors, vectors[1:]):
+        current_start = starts[0]
+        for sentence, sentence_start, prior, current_vector in zip(sentences[1:], starts[1:], vectors, vectors[1:]):
             dot = sum(left * right for left, right in zip(prior, current_vector))
             prior_norm = sum(value * value for value in prior) ** 0.5
             current_norm = sum(value * value for value in current_vector) ** 0.5
@@ -95,7 +119,6 @@ def semantic_chunks(documents: list[Document], embeddings: OllamaEmbeddings, sim
                 )
                 current = [sentence]
                 current_start = sentence_start
-            sentence_start = document.page_content.find(sentence, sentence_start + len(sentence))
         result.append(
             Document(
                 page_content=" ".join(current),

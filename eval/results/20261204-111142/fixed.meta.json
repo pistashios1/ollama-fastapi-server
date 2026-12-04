@@ -1,0 +1,29 @@
+{
+  "chunking": "fixed",
+  "chat_model": "qwen3.5:4b",
+  "chat_thinking": "off",
+  "embed_model": "mxbai-embed-large",
+  "judge_model": "qwen3.5:9b",
+  "judge_think": false,
+  "ollama_base_url": "http://127.0.0.1:11434",
+  "chunk_size": 800,
+  "chunk_overlap": 100,
+  "retrieval_k": 4,
+  "chunk_count": 169,
+  "index_seconds": 9.293229399998381,
+  "warmup": {
+    "retrieval_ms": 87.77440000267234,
+    "ttft_ms": 6433.65040000208,
+    "total_ms": 6849.895300001663
+  },
+  "questions": 71,
+  "finished_at": "2026-12-04T17:20:58.020278+00:00",
+  "system": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 20,
+    "python": "3.12.10",
+    "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB",
+    "ollama_version": "0.40.16"
+  }
+}

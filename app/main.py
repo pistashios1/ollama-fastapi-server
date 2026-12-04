@@ -21,27 +21,30 @@ from fastapi.staticfiles import StaticFiles
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama, OllamaEmbeddings
+from langchain_ollama import ChatOllama
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 if __package__:
-    from .ragfunc import chunk_documents, load_document
+    from .ragfunc import BatchedOllamaEmbeddings, chunk_documents, load_document
 else:
-    from ragfunc import chunk_documents, load_document
+    from ragfunc import BatchedOllamaEmbeddings, chunk_documents, load_document
 
-CHAT_MODEL = os.getenv("CHAT_MODEL", "gemma4:cloud")
+CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3.5:4b")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "mxbai-embed-large")
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 RAG_DOCUMENT_PATH = Path(os.getenv("RAG_DOCUMENT_PATH", "static/cat-facts-organized.txt"))
 
-CHUNKING_STRATEGY = os.getenv("CHUNKING_STRATEGY", "fixed").lower()
+CHUNKING_STRATEGY = os.getenv("CHUNKING_STRATEGY", "semantic").lower()
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "800"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "100"))
 RETRIEVAL_K = int(os.getenv("RETRIEVAL_K", "4"))
 MAX_USER_INPUT_LENGTH = 5_000
 MODEL_STREAM_TIMEOUT = float(os.getenv("MODEL_STREAM_TIMEOUT", "60"))
 RAG_STEP_TIMEOUT = float(os.getenv("RAG_STEP_TIMEOUT", "60"))
+# Reasoning models (e.g. qwen3.5) think before answering. "on"/"off" forces it; anything else
+# leaves the model's own default. Off by default: see eval/README.md for the benchmark behind this.
+CHAT_THINKING = os.getenv("CHAT_THINKING", "off").lower()
 
 # Static files and templates are served from the repository's static/ directory, 2 levels up from this file.
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -69,7 +72,7 @@ _graph_lock: asyncio.Lock | None = None
 def _build_graph() -> Any:
     """Build the vector store and compile a two-node LangGraph workflow."""
     index_start = time.perf_counter()
-    embeddings = OllamaEmbeddings(model=EMBED_MODEL, base_url=OLLAMA_BASE_URL)
+    embeddings = BatchedOllamaEmbeddings(model=EMBED_MODEL, base_url=OLLAMA_BASE_URL)
     documents = load_document(RAG_DOCUMENT_PATH)
     chunks = chunk_documents(documents, CHUNKING_STRATEGY, CHUNK_SIZE, CHUNK_OVERLAP, embeddings)
     if not chunks:
@@ -86,7 +89,7 @@ def _build_graph() -> Any:
 
     def prepare_prompt(state: RAGState) -> dict[str, list[BaseMessage]]:
         context = "\n\n".join(
-            f"[Source: line {document.metadata.get('row', '?')}]\n{document.page_content}"
+            f"[Source: line {_document_line(document)}]\n{document.page_content}"
             for document in state["documents"]
         )
         system = SystemMessage(
@@ -120,6 +123,11 @@ async def get_graph() -> Any:
             if _graph is None:
                 _graph = await asyncio.to_thread(_build_graph)
     return _graph
+
+
+def make_chat_model() -> ChatOllama:
+    reasoning = {"on": True, "off": False}.get(CHAT_THINKING)
+    return ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_BASE_URL, reasoning=reasoning)
 
 
 def _history_messages(history: list[dict[str, str]]) -> list[BaseMessage]:
@@ -170,7 +178,7 @@ async def stream_answer(request: ChatRequest) -> AsyncIterator[str]:
         yield _event("sources", {"items": sources})
 
         yield _event("status", {"message": "Generating response..."})
-        model = ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_BASE_URL)
+        model = make_chat_model()
         stream = model.astream(state["prompt"])
         while True:
             try:
