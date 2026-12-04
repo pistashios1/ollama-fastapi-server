@@ -97,7 +97,7 @@ def summarize(run_dir: Path) -> str:
     first = metas[0]
     system = first.get("system", {})
     lines = [
-        f"Chat model `{first['chat_model']}`, embeddings `{first['embed_model']}`, "
+        f"Chat model `{first['chat_model']}` (thinking: {first.get('chat_thinking', 'default')}), embeddings `{first['embed_model']}`, "
         f"judge `{first.get('judge_model')}`, k={first['retrieval_k']} (MMR), "
         f"chunk size {first['chunk_size']}/overlap {first['chunk_overlap']}, {first['questions']} questions.",
         f"Machine: {system.get('platform')}, {system.get('processor')}, GPU: {system.get('gpu') or 'none detected'}, "

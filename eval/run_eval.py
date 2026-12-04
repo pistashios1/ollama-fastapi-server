@@ -197,7 +197,7 @@ async def run_strategy(args: argparse.Namespace) -> None:
     graph = main._build_graph()
     index_seconds = time.perf_counter() - t0
 
-    chat = ChatOllama(model=main.CHAT_MODEL, base_url=main.OLLAMA_BASE_URL)
+    chat = main.make_chat_model()
     judge_model = None if args.skip_judge else ChatOllama(
         model=judge_name, base_url=main.OLLAMA_BASE_URL, temperature=0, format="json",
         # Reasoning models think before answering by default. The grading task is simple, so the
@@ -275,6 +275,7 @@ async def run_strategy(args: argparse.Namespace) -> None:
     meta = {
         "chunking": args.chunking,
         "chat_model": main.CHAT_MODEL,
+        "chat_thinking": main.CHAT_THINKING,
         "embed_model": main.EMBED_MODEL,
         "judge_model": None if args.skip_judge else judge_name,
         "judge_think": bool(args.judge_think),

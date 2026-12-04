@@ -42,6 +42,9 @@ RETRIEVAL_K = int(os.getenv("RETRIEVAL_K", "4"))
 MAX_USER_INPUT_LENGTH = 5_000
 MODEL_STREAM_TIMEOUT = float(os.getenv("MODEL_STREAM_TIMEOUT", "60"))
 RAG_STEP_TIMEOUT = float(os.getenv("RAG_STEP_TIMEOUT", "60"))
+# Reasoning models (e.g. qwen3.5) think before answering. "on"/"off" forces it; anything else
+# leaves the model's own default.
+CHAT_THINKING = os.getenv("CHAT_THINKING", "default").lower()
 
 # Static files and templates are served from the repository's static/ directory, 2 levels up from this file.
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -122,6 +125,11 @@ async def get_graph() -> Any:
     return _graph
 
 
+def make_chat_model() -> ChatOllama:
+    reasoning = {"on": True, "off": False}.get(CHAT_THINKING)
+    return ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_BASE_URL, reasoning=reasoning)
+
+
 def _history_messages(history: list[dict[str, str]]) -> list[BaseMessage]:
     messages: list[BaseMessage] = []
     for item in history:
@@ -170,7 +178,7 @@ async def stream_answer(request: ChatRequest) -> AsyncIterator[str]:
         yield _event("sources", {"items": sources})
 
         yield _event("status", {"message": "Generating response..."})
-        model = ChatOllama(model=CHAT_MODEL, base_url=OLLAMA_BASE_URL)
+        model = make_chat_model()
         stream = model.astream(state["prompt"])
         while True:
             try:
