@@ -235,7 +235,10 @@ async def run_strategy(args: argparse.Namespace) -> None:
     # latency numbers don't include model reload time.
     records: list[dict[str, Any]] = []
     for number, question in enumerate(questions, start=1):
-        record: dict[str, Any] = {"id": question["id"], "type": question["type"], "question": question["question"]}
+        record: dict[str, Any] = {
+            "id": question["id"], "type": question["type"], "question": question["question"],
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        }
         try:
             record.update(await ask(question["question"]))
         except Exception as exc:  # noqa: BLE001
